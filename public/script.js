@@ -276,7 +276,7 @@ import { initDataMaid } from './scripts/data-maid.js';
 import { clearItemizedPrompts, deleteItemizedPromptForMessage, deleteItemizedPrompts, findItemizedPromptSet, initItemizedPrompts, itemizedParams, itemizedPrompts, loadItemizedPrompts, promptItemize, replaceItemizedPromptText, saveItemizedPrompts, swapItemizedPrompts } from './scripts/itemized-prompts.js';
 import { getSystemMessageByType, initSystemMessages, SAFETY_CHAT, sendSystemMessage, system_message_types, system_messages } from './scripts/system-messages.js';
 import { event_types, eventSource } from './scripts/events.js';
-import { initAccessibility } from './scripts/a11y.js';
+import { initAccessibility, announceA11y, handleDrawerFocus, setAccessibilityEnabled } from './scripts/a11y.js';
 import { applyStreamFadeIn } from './scripts/util/stream-fadein.js';
 import { initDomHandlers } from './scripts/dom-handlers.js';
 import { SimpleMutex } from './scripts/util/SimpleMutex.js';
@@ -607,7 +607,7 @@ let this_del_mes = -1;
 /** @type {string} */
 let this_edit_mes_chname = '';
 /** @type {number|undefined} */
-let this_edit_mes_id = undefined;
+export let this_edit_mes_id = undefined;
 
 //settings
 export let settings;
@@ -3682,6 +3682,8 @@ class StreamingProcessor {
         await this.onProgressStreaming(messageId, text, true);
         const messageElement = chatElement.find(`.mes[mesid="${messageId}"]`);
         const message = chat[messageId];
+        // A11y: Announce full response with character name
+        announceA11y(t`${message.name} replied: ${text}`);
         addCopyToCodeBlocks(messageElement);
 
         await this.reasoningHandler.finish(messageId);
@@ -4351,8 +4353,17 @@ export async function Generate(type, { automatic_trigger, force_name2, quiet_pro
         }
     }
 
+    // A11y: Announce generation start and focus stop button
     if (!dryRun) {
         deactivateSendButtons();
+        announceA11y(t`AI is generating...`);
+        // Focus stop button so it can be easily activated with Enter/Space/Escape
+        setTimeout(() => {
+            const stopBtn = document.getElementById('mes_stop');
+            if (stopBtn && stopBtn.offsetParent !== null) {
+                stopBtn.focus();
+            }
+        }, 100);
     }
 
     let { messageBias, promptBias, isUserPromptBias } = getBiasStrings(textareaText, type);
@@ -7878,6 +7889,8 @@ export async function getSettings(initLoaderHandle = null) {
         // Apply theme toggles from power user settings
         applyPowerUserSettings();
 
+        setAccessibilityEnabled(power_user.accessibility_mode ?? false);
+
         // Load character tags
         loadTagsSettings(settings);
 
@@ -10847,9 +10860,14 @@ function doDrawerOpenClick() {
  */
 export async function doNavbarIconClick() {
     const icon = $(this).find('.drawer-icon');
-    const drawer = $(this).parent().find('.drawer-content');
-    const drawerWasOpenAlready = $(this).parent().find('.drawer-content').hasClass('openDrawer');
-    const targetDrawerID = $(this).parent().find('.drawer-content').attr('id');
+    const drawerContainer = $(this).parent(); // The top-level div with the id (e.g., #ai-config-button)
+    const drawer = drawerContainer.find('.drawer-content');
+    const drawerWasOpenAlready = drawerContainer.find('.drawer-content').hasClass('openDrawer');
+    const targetDrawerID = drawerContainer.find('.drawer-content').attr('id');
+    const drawerElement = document.getElementById(targetDrawerID);
+
+    // A11y: Handle Focus Trap and ARIA
+    handleDrawerFocus(drawerContainer, drawerElement, !drawerWasOpenAlready);
 
     if (!drawerWasOpenAlready) {
         const $openDrawers = $('.openDrawer:not(.pinnedOpen)');
@@ -11040,6 +11058,7 @@ jQuery(async function () {
     //limit swiping to only last message clicks
     $(document).on('click', '.last_mes .swipe_right', async (e, data) => await swipe(e, SWIPE_DIRECTION.RIGHT, data));
     $(document).on('click', '.last_mes .swipe_left', async (e, data) => await swipe(e, SWIPE_DIRECTION.LEFT, data));
+
 
     initCharacterSearch();
 
@@ -12040,6 +12059,44 @@ jQuery(async function () {
     $(document).on('click', '.drawer-opener', doDrawerOpenClick);
 
     $('.drawer-toggle').on('click', doNavbarIconClick);
+
+    // Navbar Focus Management
+    const $navButtons = $('#top-settings-holder .drawer-icon');
+
+    $navButtons.on('keydown', function (e) {
+        if (!power_user.accessibility_mode) return;
+
+        // 1. Activate on Enter/Space
+        if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            // Since we are focused on the icon, click it
+            $(this).trigger('click');
+            return;
+        }
+
+        // 2. Focus Looping (Only when panels are closed)
+        const isAnyPanelOpen = $('.drawer-content.openDrawer').length > 0;
+
+        if (e.key === 'Tab' && !isAnyPanelOpen) {
+            const firstBtn = $navButtons.first()[0];
+            const lastBtn = $navButtons.last()[0];
+            const currentBtn = this;
+
+            if (e.shiftKey) {
+                // Shift+Tab on first button -> go to last
+                if (currentBtn === firstBtn) {
+                    e.preventDefault();
+                    lastBtn.focus();
+                }
+            } else {
+                // Tab on last button -> go to first
+                if (currentBtn === lastBtn) {
+                    e.preventDefault();
+                    firstBtn.focus();
+                }
+            }
+        }
+    });
 
     $('html').on('touchstart mousedown', async function (e) {
         const clickTarget = $(e.target);
