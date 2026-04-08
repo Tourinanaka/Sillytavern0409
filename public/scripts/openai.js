@@ -196,6 +196,7 @@ export const chat_completion_sources = {
     AZURE_OPENAI: 'azure_openai',
     ZAI: 'zai',
     SILICONFLOW: 'siliconflow',
+    PLAYER2: 'player2',
     WORKERS_AI: 'workers_ai',
 };
 
@@ -1733,6 +1734,8 @@ export function getChatCompletionModel(settings = null) {
             return settings.azure_openai_model;
         case chat_completion_sources.ZAI:
             return settings.zai_model;
+        case chat_completion_sources.PLAYER2:
+            return 'player2';
         case chat_completion_sources.WORKERS_AI:
             return settings.workers_ai_model;
         default:
@@ -5776,6 +5779,7 @@ async function onConnectButtonClick(e) {
         [chat_completion_sources.ZAI]: { key: SECRET_KEYS.ZAI, selector: '#api_key_zai', proxy: true },
         [chat_completion_sources.CHUTES]: { key: SECRET_KEYS.CHUTES, selector: '#api_key_chutes', proxy: false },
         [chat_completion_sources.POLLINATIONS]: { key: SECRET_KEYS.POLLINATIONS, selector: '#api_key_pollinations', proxy: false },
+        [chat_completion_sources.PLAYER2]: { key: SECRET_KEYS.PLAYER2, selector: '#api_key_player2', proxy: false },
         [chat_completion_sources.WORKERS_AI]: { key: SECRET_KEYS.WORKERS_AI, selector: '#api_key_workers_ai', proxy: false },
     };
 
@@ -7000,6 +7004,30 @@ export function initOpenAI() {
     $('#bind_preset_to_connection').on('input', function () {
         oai_settings.bind_preset_to_connection = !!$(this).prop('checked');
         saveSettingsDebounced();
+    });
+
+    $('#player2_auto_login').on('click', async function () {
+        const $btn = $(this);
+        $btn.prop('disabled', true).val(t`Connecting...`);
+        try {
+            const response = await fetch('/api/backends/chat-completions/player2/login', {
+                method: 'POST',
+                headers: getRequestHeaders(),
+            });
+            const data = await response.json();
+            if (!response.ok) {
+                toastr.error(data?.message || t`Failed to connect to Player2 app.`, 'Player2');
+                return;
+            }
+            $('#api_key_player2').val(data.p2Key);
+            await writeSecret(SECRET_KEYS.PLAYER2, data.p2Key);
+            toastr.success(t`Key saved. Click Connect to verify.`, 'Player2');
+        } catch (error) {
+            console.error('Player2 auto-login error:', error);
+            toastr.error(t`An unexpected error occurred.`, 'Player2');
+        } finally {
+            $btn.prop('disabled', false).val(t`Get Key from Player2 App`);
+        }
     });
 
     $('#api_button_openai').on('click', onConnectButtonClick);
