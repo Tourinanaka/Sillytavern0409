@@ -79,6 +79,7 @@ import { t } from './i18n.js';
 import { ToolManager } from './tool-calling.js';
 import { accountStorage } from './util/AccountStorage.js';
 import { COMETAPI_IGNORE_PATTERNS, IGNORE_SYMBOL, MEDIA_DISPLAY, MEDIA_TYPE } from './constants.js';
+import { getCharacterInlineMediaForField } from './char-media.js';
 import { syncOpenRouterProvidersForModel, updateOpenRouterProvidersWarning } from './textgen-models.js';
 
 export {
@@ -1193,6 +1194,32 @@ async function populateChatCompletion(prompts, chatCompletion, { bias, quietProm
     await addToChatCompletion('charPersonality');
     await addToChatCompletion('scenario');
     await addToChatCompletion('personaDescription');
+
+    // Inline character reference images as a user message for VLMs
+    // Sent as a user message since many LLMs don't support image attachments in system prompts
+    if (isImageInliningSupported()) {
+        const refImageFields = ['description', 'personality', 'scenario', 'first_mes'];
+        const allMedia = refImageFields.flatMap(field => getCharacterInlineMediaForField(field));
+        if (allMedia.length > 0) {
+            const refImageMessage = await Message.createAsync('user', '[Reference images for this character]', 'charRefImages');
+            for (const attachment of allMedia) {
+                await refImageMessage.addImage(attachment.url);
+            }
+            const refImageCollection = new MessageCollection('charRefImages');
+            refImageCollection.add(refImageMessage);
+            // Insert after personaDescription (last character info prompt), before control prompts
+            const personaIdx = chatCompletion.messages.collection.findIndex(
+                item => item.identifier === 'personaDescription',
+            );
+            if (personaIdx !== -1 && chatCompletion.canAfford(refImageMessage)) {
+                chatCompletion.messages.collection.splice(personaIdx + 1, 0, refImageCollection);
+                chatCompletion.decreaseTokenBudgetBy(refImageMessage.getTokens());
+            } else if (chatCompletion.canAfford(refImageMessage)) {
+                chatCompletion.messages.collection.push(refImageCollection);
+                chatCompletion.decreaseTokenBudgetBy(refImageMessage.getTokens());
+            }
+        }
+    }
 
     // Collection of control prompts that will always be positioned last
     chatCompletion.setOverriddenPrompts(prompts.overriddenPrompts);
@@ -3735,7 +3762,10 @@ export class ChatCompletion {
             }
 
             const shouldSquash = (message) => {
-                return !excludeList.includes(message.identifier) && message.role === 'system' && !message.name;
+                return !excludeList.includes(message.identifier)
+                    && message.role === 'system'
+                    && !message.name
+                    && !Array.isArray(message.content); // Don't squash multimodal messages (e.g. with images)
             };
 
             if (shouldSquash(message)) {
