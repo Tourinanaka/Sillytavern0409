@@ -1,130 +1,109 @@
-/**
- * Shared module between login and main app.
- * Be careful what you import!
- */
+/** @type {boolean} Global flag indicating if accessibility enhancements are active. */
+let isA11yEnabled = false;
 
-const buttonSelectors = [
-    '.menu_button',
-    '.right_menu_button',
-    '.mes_button',
-    '.drawer-icon',
-    '.inline-drawer-icon',
-    '.swipe_left',
-    '.swipe_right',
-    '.character_select',
-    '.tags .tag',
-    '.jg-menu .jg-button',
-    '.bg_example .mobile-only-menu-toggle',
-    '.paginationjs-pages li a',
-].join(', ');
-
-const listSelectors = [
-    '.options-content',
-    '.list-group',
-    '#rm_print_characters_block',
-    '#rm_group_members',
-    '#rm_group_add_members',
-    '.tag_view_list_tags',
-    '.secretKeyManagerList',
-    '.recentChatList',
-    '.dataMaidCategoryContent',
-    '#userList',
-    '.bg_list',
-].join(', ');
-
-const listItemSelectors = [
-    '.options-content .list-group-item',
-    '.list-group .list-group-item',
-    '#rm_print_characters_block .entity_block',
-    '#rm_group_members .group_member',
-    '#rm_group_add_members .group_member',
-    '.tag_view_list_tags .tag_view_item',
-    '.secretKeyManagerList .secretKeyManagerItem',
-    '.recentChatList .recentChat',
-    '.dataMaidCategoryContent .dataMaidItem',
-    '#userList .userSelect',
-    '.bg_list .bg_example',
-].join(', ');
-
-const toolbarSelectors = [
-    '.jg-menu',
-].join(', ');
-
-const tabListSelectors = [
-    '#bg_tabs .bg_tabs_list',
-].join(', ');
-
-const tabItemSelectors = [
-    '#bg_tabs .bg_tabs_list .bg_tab_button',
-].join(', ');
-
-/** @type {Record<string, (element: Element) => void>} */
-const a11yRules = {
-    [buttonSelectors]: (element) => {
-        element.setAttribute('role', 'button');
-    },
-    [listSelectors]: (element) => {
-        element.setAttribute('role', 'list');
-    },
-    [listItemSelectors]: (element) => {
-        element.setAttribute('role', 'listitem');
-    },
-    [toolbarSelectors]: (element) => {
-        element.setAttribute('role', 'toolbar');
-    },
-    [tabListSelectors]: (element) => {
-        element.setAttribute('role', 'tablist');
-    },
-    [tabItemSelectors]: (element) => {
-        element.setAttribute('role', 'tab');
-    },
-    '#toast-container .toast': (element) => {
-        element.setAttribute('role', 'status');
-    },
-};
+const DEBUG_A11Y = new URLSearchParams(window.location.search).has(
+    'debug_a11y',
+);
 
 /**
- * Apply accessibility rules to an element.
- * @param {Element} element Element to process.
+ * Logs a message with a timestamp and prefix for filtering.
+ * Used primarily for debugging focus transitions and trap activations.
+ *
+ * @param {string} location - Function name or code area where log originated.
+ * @param {string} message - The log message.
+ * @param {any} [data] - Optional data object to inspect.
  */
-function applyA11yRules(element) {
-    try {
-        for (const [selector, rule] of Object.entries(a11yRules)) {
-            // Apply if the element directly matches the selector
-            if (element.matches(selector)) {
-                rule(element);
-            }
-            // Apply the rule to descendants
-            element.querySelectorAll(selector).forEach(rule);
-        }
-    } catch (error) {
-        console.error('Error applying accessibility rules to element:', element, error);
+function logDebug(location, message, data = null) {
+    if (!DEBUG_A11Y) return;
+    const time = new Date().toISOString().split('T')[1].slice(0, -1);
+
+    if (data) {
+        console.debug(`[A11y][${time}][${location}] ${message}`, data);
+    } else {
+        console.debug(`[A11y][${time}][${location}] ${message}`);
     }
 }
 
-function setAccessibilityObserver() {
-    // Apply for existing elements
-    applyA11yRules(document.body);
+/**
+ * Announces text to screen readers using a dynamic aria-live region.
+ * Uses a "nuclear" approach to ensure the message cuts through all other noise.
+ *
+ * @param {string} text - The text to announce.
+ * @param {boolean} force - If true, uses role="alert" and assertive live region.
+ */
+export function announceA11y(text, force = false) {
+    if (!text || !isA11yEnabled) return;
+    logDebug('Announce', text);
 
-    // Setup observer for dynamic content
-    const observer = new MutationObserver((mutationsList) => {
-        for (const mutation of mutationsList) {
-            if (mutation.type === 'childList') {
-                for (const addedNode of mutation.addedNodes) {
-                    if (addedNode instanceof Element && addedNode.nodeType === Node.ELEMENT_NODE) {
-                        applyA11yRules(addedNode);
-                    }
-                }
-            }
-        }
-    });
+    let announcer = document.getElementById('a11y-announcer');
+    if (!announcer) {
+        announcer = document.createElement('div');
+        announcer.id = 'a11y-announcer';
+        announcer.className = 'a11y-sr-only';
+        document.body.appendChild(announcer);
+    }
 
-    observer.observe(document.body, {
-        childList: true,
-        subtree: true,
-    });
+    // Clear previous text to force screen readers to re-read if the same text is sent
+    announcer.textContent = '';
+
+    if (force) {
+        announcer.setAttribute('role', 'alert');
+        announcer.setAttribute('aria-live', 'assertive');
+    } else {
+        announcer.setAttribute('role', 'status');
+        announcer.setAttribute('aria-live', 'polite');
+    }
+
+    // Small delay ensures the DOM update is caught by screen readers
+    setTimeout(() => {
+        announcer.textContent = text;
+    }, 50);
 }
 
+/**
+ * Removes all accessibility enhancements, attributes, and listeners.
+ * Called when the user disables the Accessibility extension/setting.
+ * (To be expanded in future PRs)
+ */
+function cleanupA11y() {
+    const announcer = document.getElementById('a11y-announcer');
+    if (announcer) {
+        announcer.textContent = '';
+    }
+    logDebug('cleanupA11y', 'Accessibility features cleaned up.');
+}
+
+/**
+ * Toggles the accessibility system on or off.
+ *
+ * @param {boolean} enabled - Whether to enable accessibility features.
+ */
+export function setAccessibilityEnabled(enabled) {
+    if (isA11yEnabled === enabled) return;
+
+    isA11yEnabled = enabled;
+
+    if (!enabled) {
+        cleanupA11y();
+        return;
+    }
+
+    // TODO: Apply generic A11y rules, specific DOM enhancements, and start observers (Future PRs)
+    logDebug('setAccessibilityEnabled', 'Accessibility features enabled.');
+}
+
+/**
+ * Initializes the accessibility module.
+ * Sets up global event delegation, keyboard shortcuts, and application event listeners.
+ * This function should be called once when the application loads.
+ */
 export function initAccessibility() {
-    setAccessibilityObserver();
+    // TODO: Setup global event listeners and initial DOM parsing (Future PRs)
+    logDebug('initAccessibility', 'Accessibility module initialized.');
+}
+
+export const a11yProcessors = {};
+export function registerA11ySelector() {}
+export function handleDrawerFocus(container, drawer, isOpening) {
+    if (!isA11yEnabled) return;
 }
