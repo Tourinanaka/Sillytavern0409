@@ -23,6 +23,7 @@ import { toggle as slideToggle } from 'slidetoggle';
 import chalk from 'chalk';
 import yaml from 'yaml';
 import * as chevrotain from 'chevrotain';
+import * as focusTrap from 'focus-trap';
 import { gzipSync, gzip } from 'fflate';
 
 /**
@@ -103,6 +104,7 @@ export default {
     chalk,
     yaml,
     chevrotain,
+    focusTrap,
     gzipSync,
     gzip,
 };
@@ -130,6 +132,7 @@ export {
     chalk,
     yaml,
     chevrotain,
+    focusTrap,
     gzipSync,
     gzip,
 };
